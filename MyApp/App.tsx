@@ -8,7 +8,7 @@ import { RadioButton, PaperProvider } from 'react-native-paper';
 
 const Stack = createNativeStackNavigator();
 
-// ---------- ADDED: Menu Manager types ----------
+// ---------- Menu Manager types ----------
 type Course = 'Starter' | 'Main Course' | 'Dessert';
 
 interface MenuItem {
@@ -26,16 +26,422 @@ interface MenuFormErrors {
   price?: string;
 }
 
+// ---------- Menu Manager constants ----------
+const COURSES: Course[] = ['Starter', 'Main Course', 'Dessert'];
+
+const COURSE_HINTS: { [course: string]: string } = {
+  Starter: 'Small dishes to begin the meal',
+  'Main Course': 'The main part of the meal',
+  Dessert: 'Something sweet to finish off',
+};
+
+// =====================================================================
+// REUSABLE FUNCTIONS
+// =====================================================================
+
+// Shows a price like R120.00
+function formatPrice(price: number) {
+  return 'R' + price.toFixed(2);
+}
+
+// Shows a message on a phone or in a web browser (used instead of repeating the
+// Platform.OS check on every screen). onClose runs once the message is closed.
+function showMessage(title: string, message: string, onClose?: () => void) {
+  if (Platform.OS === 'web') {
+    window.alert(title + '\n' + message);
+    if (onClose) {
+      onClose();
+    }
+    return;
+  }
+
+  Alert.alert(title, message, [{ text: 'OK', onPress: onClose }], {
+    cancelable: false,
+  });
+}
+
+// Asks "are you sure?" on a phone or in a web browser
+function confirmAction(
+  title: string,
+  message: string,
+  confirmLabel: string,
+  onConfirm: () => void
+) {
+  if (Platform.OS === 'web') {
+    if (window.confirm(message)) {
+      onConfirm();
+    }
+    return;
+  }
+
+  Alert.alert(title, message, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: confirmLabel, style: 'destructive', onPress: onConfirm },
+  ]);
+}
+
+// Searches by dish name and filters by course
+function filterMenuItems(
+  items: MenuItem[],
+  searchText: string,
+  courseFilter: string
+) {
+  const search = searchText.trim().toLowerCase();
+
+  return items.filter((item) => {
+    const matchesCourse = courseFilter === 'All' || item.course === courseFilter;
+    const matchesName = item.dishName.toLowerCase().includes(search);
+    return matchesCourse && matchesName;
+  });
+}
+
+// Total, average price and the number of dishes in each course
+function calculateMenuStats(items: MenuItem[]) {
+  const courseCounts: { [course: string]: number } = {
+    Starter: 0,
+    'Main Course': 0,
+    Dessert: 0,
+  };
+  let priceTotal = 0;
+
+  for (let i = 0; i < items.length; i++) {
+    courseCounts[items[i].course] += 1;
+    priceTotal += items[i].price;
+  }
+
+  const totalItems = items.length;
+  const averagePrice = totalItems === 0 ? 0 : priceTotal / totalItems;
+
+  return { totalItems, averagePrice, courseCounts };
+}
+
+// Checks the add / edit form and returns an error message for every bad field
+function validateMenuForm(
+  dishName: string,
+  description: string,
+  course: string,
+  price: string,
+  menuItems: MenuItem[],
+  editingId: string
+) {
+  const errors: MenuFormErrors = {};
+  const name = dishName.trim();
+
+  // The dish being edited is allowed to keep its own name
+  const nameAlreadyUsed = menuItems.some(
+    (item) =>
+      item.id !== editingId && item.dishName.toLowerCase() === name.toLowerCase()
+  );
+
+  if (name === '') {
+    errors.dishName = 'Please enter the dish name.';
+  } else if (name.length < 2) {
+    errors.dishName = 'The dish name must be at least 2 characters.';
+  } else if (nameAlreadyUsed) {
+    errors.dishName = 'A dish with this name is already on the menu.';
+  }
+
+  if (description.trim() === '') {
+    errors.description = 'Please enter a short description.';
+  }
+
+  if (course === '') {
+    errors.course = 'Please select a course.';
+  }
+
+  const numericPrice = Number(price.trim().replace(',', '.'));
+  if (price.trim() === '') {
+    errors.price = 'Please enter the price.';
+  } else if (isNaN(numericPrice) || numericPrice <= 0) {
+    errors.price = 'Price must be a number greater than 0.';
+  }
+
+  return errors;
+}
+
+function hasErrors(errors: MenuFormErrors) {
+  return Object.values(errors).some((message) => message !== undefined);
+}
+
+// =====================================================================
+// REUSABLE COMPONENTS
+// =====================================================================
+
+// One dish on the menu list, with Edit and Delete buttons
+function MenuCard({
+  item,
+  onEdit,
+  onDelete,
+}: {
+  item: MenuItem;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <View style={styles.menuCard}>
+      <View style={styles.menuCardHeader}>
+        <Text style={styles.menuCardName}>{item.dishName}</Text>
+        <Text style={styles.menuCardPrice}>{formatPrice(item.price)}</Text>
+      </View>
+      <Text style={styles.menuCardCourse}>{item.course}</Text>
+      <Text style={styles.menuCardDescription}>{item.description}</Text>
+
+      <View style={styles.menuActionButtons}>
+        <TouchableOpacity style={styles.editMenuButton} onPress={onEdit}>
+          <Text style={styles.menuActionText}>Edit</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.deleteMenuButton} onPress={onDelete}>
+          <Text style={styles.menuActionText}>Delete</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+// A number with a label, used on the statistics screen
+function StatCard({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.menuStatCard}>
+      <Text style={styles.menuStatValue}>{value}</Text>
+      <Text style={styles.menuStatLabel}>{label}</Text>
+    </View>
+  );
+}
+
+// The form used by BOTH the Add screen and the Edit screen.
+// If initialItem is given, the form starts filled in with that dish.
+function MenuItemForm({
+  initialItem,
+  menuItems,
+  title,
+  subtitle,
+  submitLabel,
+  onSubmit,
+  onCancel,
+}: {
+  initialItem?: MenuItem;
+  menuItems: MenuItem[];
+  title: string;
+  subtitle: string;
+  submitLabel: string;
+  onSubmit: (item: MenuItem) => void;
+  onCancel: () => void;
+}) {
+  const [dishName, setDishName] = useState(initialItem ? initialItem.dishName : '');
+  const [description, setDescription] = useState(
+    initialItem ? initialItem.description : ''
+  );
+  const [course, setCourse] = useState<Course | ''>(
+    initialItem ? initialItem.course : ''
+  );
+  const [price, setPrice] = useState(initialItem ? String(initialItem.price) : '');
+  const [formErrors, setFormErrors] = useState<MenuFormErrors>({});
+
+  // Removes the error for one field as soon as the chef starts fixing it
+  const clearError = (field: keyof MenuFormErrors) => {
+    setFormErrors((currentErrors) => ({ ...currentErrors, [field]: undefined }));
+  };
+
+  const submitForm = () => {
+    const found = validateMenuForm(
+      dishName,
+      description,
+      course,
+      price,
+      menuItems,
+      initialItem ? initialItem.id : ''
+    );
+    setFormErrors(found);
+
+    if (hasErrors(found) || course === '') {
+      return;
+    }
+
+    onSubmit({
+      id: initialItem ? initialItem.id : Date.now().toString(),
+      dishName: dishName.trim(),
+      description: description.trim(),
+      course,
+      price: Number(price.trim().replace(',', '.')),
+    });
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['bottom', 'left', 'right']}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.menuFormScroll}
+        >
+          <View style={[styles.addSkillCard, styles.menuFormCard]}>
+            <Text style={styles.sectionTitle}>{title}</Text>
+            <Text style={styles.sectionSubtitle}>{subtitle}</Text>
+
+            {hasErrors(formErrors) && (
+              <Text style={styles.menuErrorBanner}>
+                Please fix the highlighted fields below.
+              </Text>
+            )}
+
+            <View style={styles.inputWrapper}>
+              <Text style={styles.inputLabel}>Dish Name</Text>
+              <TextInput
+                style={[
+                  styles.modernInput,
+                  !!formErrors.dishName && styles.menuInputError,
+                ]}
+                placeholder="e.g. Bobotie"
+                placeholderTextColor="#94A3B8"
+                value={dishName}
+                onChangeText={(newText) => {
+                  setDishName(newText);
+                  clearError('dishName');
+                }}
+              />
+              {!!formErrors.dishName && (
+                <Text style={styles.menuFieldError}>{formErrors.dishName}</Text>
+              )}
+            </View>
+
+            <View style={styles.inputWrapper}>
+              <Text style={styles.inputLabel}>Description</Text>
+              <TextInput
+                style={[
+                  styles.modernInput,
+                  styles.menuMultilineInput,
+                  !!formErrors.description && styles.menuInputError,
+                ]}
+                placeholder="Describe the dish, its ingredients, preparation style..."
+                placeholderTextColor="#94A3B8"
+                value={description}
+                onChangeText={(newText) => {
+                  setDescription(newText);
+                  clearError('description');
+                }}
+                multiline
+                numberOfLines={4}
+              />
+              {!!formErrors.description && (
+                <Text style={styles.menuFieldError}>
+                  {formErrors.description}
+                </Text>
+              )}
+            </View>
+
+            <View style={styles.inputWrapper}>
+              <Text style={styles.inputLabel}>Course</Text>
+              {COURSES.map((option) => (
+                <TouchableOpacity
+                  key={option}
+                  activeOpacity={0.8}
+                  style={[
+                    styles.courseOption,
+                    course === option && styles.selectedCourseOption,
+                  ]}
+                  onPress={() => {
+                    setCourse(option);
+                    clearError('course');
+                  }}
+                >
+                  <RadioButton
+                    value={option}
+                    status={course === option ? 'checked' : 'unchecked'}
+                    onPress={() => {
+                      setCourse(option);
+                      clearError('course');
+                    }}
+                    color="#2563EB"
+                  />
+                  <View style={styles.courseTitleContainer}>
+                    <Text style={styles.courseTitle}>{option}</Text>
+                    <Text style={styles.courseDescription}>
+                      {COURSE_HINTS[option]}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+              {!!formErrors.course && (
+                <Text style={styles.menuFieldError}>{formErrors.course}</Text>
+              )}
+            </View>
+
+            <View style={styles.inputWrapper}>
+              <Text style={styles.inputLabel}>Price (R)</Text>
+              <TextInput
+                style={[
+                  styles.modernInput,
+                  !!formErrors.price && styles.menuInputError,
+                ]}
+                placeholder="e.g. 120"
+                placeholderTextColor="#94A3B8"
+                value={price}
+                onChangeText={(newText) => {
+                  setPrice(newText);
+                  clearError('price');
+                }}
+                keyboardType="decimal-pad"
+              />
+              {!!formErrors.price && (
+                <Text style={styles.menuFieldError}>{formErrors.price}</Text>
+              )}
+            </View>
+
+            <TouchableOpacity
+              style={styles.primaryButton}
+              activeOpacity={0.8}
+              onPress={submitForm}
+            >
+              <Text style={styles.primaryButtonText}>{submitLabel}</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.cancelMenuButton}
+              activeOpacity={0.8}
+              onPress={onCancel}
+            >
+              <Text style={styles.cancelMenuButtonText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+// =====================================================================
+// APP
+// =====================================================================
+
 export default function App() {
   useEffect(() => {
     console.log('App Starting');
   }, []);
 
-  // ADDED: the menu list lives here so both menu screens share it
+  // The menu list lives here so every menu screen shares it
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
 
   const addMenuItem = (item: MenuItem) => {
     setMenuItems((currentItems) => [...currentItems, item]);
+  };
+
+  // Update an existing menu item.
+  const updateMenuItem = (updatedItem: MenuItem) => {
+    setMenuItems((currentItems) =>
+      currentItems.map((item) =>
+        item.id === updatedItem.id ? updatedItem : item
+      )
+    );
+  };
+
+  // Delete a menu item.
+  const deleteMenuItem = (itemId: string) => {
+    setMenuItems((currentItems) =>
+      currentItems.filter((item) => item.id !== itemId)
+    );
   };
 
   return (
@@ -75,24 +481,48 @@ export default function App() {
             }}
           />
 
-          {/* ADDED: Menu Manager screens */}
+          {/* Menu Manager screens */}
           <Stack.Screen
             name="MenuList"
-            options={{
-              title: "Christoffel's Menu",
-            }}
+            options={{ title: "Christoffel's Menu" }}
           >
-            {(props) => <MenuListScreen {...props} menuItems={menuItems} />}
+            {(props) => (
+              <MenuListScreen
+                {...props}
+                menuItems={menuItems}
+                deleteMenuItem={deleteMenuItem}
+              />
+            )}
           </Stack.Screen>
           <Stack.Screen
             name="AddMenuItem"
-            options={{
-              title: 'Add a New Dish',
-            }}
+            options={{ title: 'Add a New Dish' }}
           >
             {(props) => (
-              <AddMenuItemScreen {...props} addMenuItem={addMenuItem} />
+              <AddMenuItemScreen
+                {...props}
+                menuItems={menuItems}
+                addMenuItem={addMenuItem}
+              />
             )}
+          </Stack.Screen>
+          <Stack.Screen
+            name="EditMenuItem"
+            options={{ title: 'Edit Menu Item' }}
+          >
+            {(props) => (
+              <EditMenuItemScreen
+                {...props}
+                menuItems={menuItems}
+                updateMenuItem={updateMenuItem}
+              />
+            )}
+          </Stack.Screen>
+          <Stack.Screen
+            name="MenuStats"
+            options={{ title: 'Menu Statistics' }}
+          >
+            {(props) => <MenuStatsScreen {...props} menuItems={menuItems} />}
           </Stack.Screen>
         </Stack.Navigator>
       </NavigationContainer>
@@ -186,7 +616,7 @@ function MainScreen({ navigation }: { navigation: any }) {
           />
         </View>
 
-        {/* ADDED: entry point to the Menu Manager */}
+        {/* Entry point to the Menu Manager */}
         <View style={styles.buttonContainer}>
           <Button
             title="Chef's Menu"
@@ -500,26 +930,48 @@ function ListSkills({ navigation }: { navigation: any }) {
 }
 
 // =====================================================================
-// ADDED: MENU MANAGER SCREENS (Part 2)
+// MENU MANAGER SCREENS
 // =====================================================================
 
-// ---------- Menu List screen ----------
+// ---------- Menu List screen (view, search, filter, edit, delete) ----------
 function MenuListScreen({
   navigation,
   menuItems,
+  deleteMenuItem,
 }: {
   navigation: any;
   menuItems: MenuItem[];
+  deleteMenuItem: (itemId: string) => void;
 }) {
+  const [searchText, setSearchText] = useState('');
+  const [courseFilter, setCourseFilter] = useState('All');
+
+  const visibleItems = filterMenuItems(menuItems, searchText, courseFilter);
+  const isFiltering = searchText.trim() !== '' || courseFilter !== 'All';
+
+  const clearSearchAndFilter = () => {
+    setSearchText('');
+    setCourseFilter('All');
+  };
+
+  const confirmDelete = (item: MenuItem) => {
+    confirmAction(
+      'Delete Menu Item',
+      `Are you sure you want to delete ${item.dishName}?`,
+      'Delete',
+      () => {
+        deleteMenuItem(item.id);
+        showMessage('Menu Item Deleted', `${item.dishName} has been deleted.`);
+      }
+    );
+  };
+
   const renderMenuItem = ({ item }: { item: MenuItem }) => (
-    <View style={styles.menuCard}>
-      <View style={styles.menuCardHeader}>
-        <Text style={styles.menuCardName}>{item.dishName}</Text>
-        <Text style={styles.menuCardPrice}>R{item.price.toFixed(2)}</Text>
-      </View>
-      <Text style={styles.menuCardCourse}>{item.course}</Text>
-      <Text style={styles.menuCardDescription}>{item.description}</Text>
-    </View>
+    <MenuCard
+      item={item}
+      onEdit={() => navigation.navigate('EditMenuItem', { item })}
+      onDelete={() => confirmDelete(item)}
+    />
   );
 
   const menuHeader = (
@@ -529,7 +981,7 @@ function MenuListScreen({
         <View style={styles.bannerOverlay}>
           <Text style={styles.bannerTitle}>Christoffel's Menu</Text>
           <Text style={styles.bannerSubtitle}>
-            Add dishes and keep your menu organised.
+            Add, edit and organise your dishes.
           </Text>
         </View>
       </View>
@@ -547,37 +999,107 @@ function MenuListScreen({
           </View>
         </View>
       </View>
+
+      <View style={styles.menuFilterPanel}>
+        <TextInput
+          style={styles.menuSearchInput}
+          placeholder="Search dishes by name"
+          placeholderTextColor="#94A3B8"
+          value={searchText}
+          onChangeText={(newText) => setSearchText(newText)}
+        />
+
+        <View style={styles.menuChipRow}>
+          {['All', ...COURSES].map((course) => (
+            <TouchableOpacity
+              key={course}
+              activeOpacity={0.8}
+              style={[
+                styles.menuChip,
+                courseFilter === course && styles.menuChipSelected,
+              ]}
+              onPress={() => setCourseFilter(course)}
+            >
+              <Text
+                style={[
+                  styles.menuChipText,
+                  courseFilter === course && styles.menuChipTextSelected,
+                ]}
+              >
+                {course}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        {isFiltering && (
+          <View style={styles.menuResultsRow}>
+            <Text style={styles.menuResultsText}>
+              Showing {visibleItems.length} of {menuItems.length} dishes
+            </Text>
+            <TouchableOpacity onPress={clearSearchAndFilter}>
+              <Text style={styles.menuClearLink}>Clear search and filter</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+      </View>
     </View>
   );
 
   const menuEmpty = (
     <View style={styles.menuEmptyCard}>
-      <Text style={styles.menuEmptyTitle}>No dishes yet</Text>
-      <Text style={styles.menuEmptyText}>
-        Your menu is empty. Tap "Add Menu Item" below to add your first dish.
+      <Text style={styles.menuEmptyTitle}>
+        {menuItems.length === 0 ? 'No dishes yet' : 'No matching dishes'}
       </Text>
+      <Text style={styles.menuEmptyText}>
+        {menuItems.length === 0
+          ? 'Your menu is empty. Tap "Add Menu Item" below to add your first dish.'
+          : 'Nothing on the menu matches your search or filter.'}
+      </Text>
+      {menuItems.length > 0 && (
+        <TouchableOpacity
+          style={styles.menuEmptyButton}
+          onPress={clearSearchAndFilter}
+        >
+          <Text style={styles.menuSecondaryButtonText}>
+            Clear search and filter
+          </Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['bottom', 'left', 'right']}>
       <FlatList
-        data={menuItems}
+        data={visibleItems}
         keyExtractor={(item) => item.id}
         renderItem={renderMenuItem}
         ListHeaderComponent={menuHeader}
         ListEmptyComponent={menuEmpty}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.menuListContent}
+        showsVerticalScrollIndicator={false}
       />
-
       <View style={styles.menuBottomBar}>
-        <TouchableOpacity
-          style={styles.primaryButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('AddMenuItem')}
-        >
-          <Text style={styles.primaryButtonText}>+ Add Menu Item</Text>
-        </TouchableOpacity>
+        <View style={styles.menuBottomCell}>
+          <TouchableOpacity
+            style={styles.primaryButton}
+            activeOpacity={0.8}
+            onPress={() => navigation.navigate('AddMenuItem')}
+          >
+            <Text style={styles.primaryButtonText}>+ Add Menu Item</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={styles.menuBottomCell}>
+          <TouchableOpacity
+            style={styles.menuSecondaryButton}
+            activeOpacity={0.8}
+            onPress={() => navigation.navigate('MenuStats')}
+          >
+            <Text style={styles.menuSecondaryButtonText}>Statistics</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     </SafeAreaView>
   );
@@ -586,217 +1108,110 @@ function MenuListScreen({
 // ---------- Add Menu Item screen ----------
 function AddMenuItemScreen({
   navigation,
+  menuItems,
   addMenuItem,
 }: {
   navigation: any;
+  menuItems: MenuItem[];
   addMenuItem: (item: MenuItem) => void;
 }) {
-  const [dishName, setDishName] = useState('');
-  const [description, setDescription] = useState('');
-  const [course, setCourse] = useState<Course | ''>('');
-  const [price, setPrice] = useState('');
-  const [formErrors, setFormErrors] = useState<MenuFormErrors>({});
+  return (
+    <MenuItemForm
+      menuItems={menuItems}
+      title="Dish details"
+      subtitle="Fill in every field to add a new item to the menu."
+      submitLabel="Save Menu Item"
+      onCancel={() => navigation.goBack()}
+      onSubmit={(newItem) => {
+        addMenuItem(newItem);
+        showMessage(
+          'Dish added!',
+          `"${newItem.dishName}" has been added to the menu.`,
+          () => navigation.navigate('MenuList')
+        );
+      }}
+    />
+  );
+}
 
-  const courseOptions: { label: Course; description: string }[] = [
-    { label: 'Starter', description: 'Small dishes to begin the meal' },
-    { label: 'Main Course', description: 'The main part of the meal' },
-    { label: 'Dessert', description: 'Something sweet to finish off' },
-  ];
+// ---------- Edit Menu Item screen ----------
+function EditMenuItemScreen({
+  navigation,
+  route,
+  menuItems,
+  updateMenuItem,
+}: {
+  navigation: any;
+  route: any;
+  menuItems: MenuItem[];
+  updateMenuItem: (item: MenuItem) => void;
+}) {
+  const selectedItem: MenuItem = route.params.item;
 
-  const resetForm = () => {
-    setDishName('');
-    setDescription('');
-    setCourse('');
-    setPrice('');
-    setFormErrors({});
-  };
+  return (
+    <MenuItemForm
+      initialItem={selectedItem}
+      menuItems={menuItems}
+      title="Edit Dish Details"
+      subtitle="Change the information below and save your changes."
+      submitLabel="Save Changes"
+      onCancel={() => navigation.goBack()}
+      onSubmit={(updatedItem) => {
+        updateMenuItem(updatedItem);
+        showMessage(
+          'Menu Item Updated',
+          `${updatedItem.dishName} has been updated successfully.`,
+          () => navigation.goBack()
+        );
+      }}
+    />
+  );
+}
 
-  const validateForm = (): MenuFormErrors => {
-    const found: MenuFormErrors = {};
-
-    if (dishName.trim() === '') {
-      found.dishName = 'Please enter the dish name.';
-    }
-    if (description.trim() === '') {
-      found.description = 'Please enter a short description.';
-    }
-    if (course === '') {
-      found.course = 'Please select a course.';
-    }
-
-    const numericPrice = Number(price.replace(',', '.'));
-    if (price.trim() === '') {
-      found.price = 'Please enter the price.';
-    } else if (isNaN(numericPrice) || numericPrice <= 0) {
-      found.price = 'Price must be a number greater than 0.';
-    }
-
-    return found;
-  };
-
-  const submitMenuItem = () => {
-    const found = validateForm();
-    setFormErrors(found);
-
-    if (Object.keys(found).length > 0 || course === '') {
-      return;
-    }
-
-    const newItem: MenuItem = {
-      id: Date.now().toString(),
-      dishName: dishName.trim(),
-      description: description.trim(),
-      course,
-      price: Number(price.replace(',', '.')),
-    };
-
-    addMenuItem(newItem);
-
-    // ADDED: Alert.alert does nothing in a web browser, so use a browser alert there
-    if (Platform.OS === 'web') {
-      alert(`"${newItem.dishName}" has been added to the menu.`);
-      resetForm();
-      navigation.navigate('MenuList');
-      return;
-    }
-
-    Alert.alert(
-      'Dish added!',
-      `"${newItem.dishName}" has been added to the menu.`,
-      [
-        {
-          text: 'OK',
-          onPress: () => {
-            resetForm();
-            navigation.navigate('MenuList');
-          },
-        },
-      ],
-      { cancelable: false }
-    );
-  };
+// ---------- Statistics screen ----------
+function MenuStatsScreen({ menuItems }: { menuItems: MenuItem[] }) {
+  const stats = calculateMenuStats(menuItems);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['bottom', 'left', 'right']}>
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.menuFormScroll}
-        >
-          <View style={[styles.addSkillCard, styles.menuFormCard]}>
-            <Text style={styles.sectionTitle}>Dish details</Text>
-            <Text style={styles.sectionSubtitle}>
-              Fill in every field to add a new item to the menu.
+      <ScrollView contentContainerStyle={styles.menuStatsScroll}>
+        <Text style={styles.sectionTitle}>Menu overview</Text>
+        <Text style={styles.sectionSubtitle}>
+          A summary of every dish currently on the menu.
+        </Text>
+
+        {stats.totalItems === 0 ? (
+          <View style={styles.menuEmptyCard}>
+            <Text style={styles.menuEmptyTitle}>No statistics yet</Text>
+            <Text style={styles.menuEmptyText}>
+              Add some dishes to see the total, the average price and the number
+              of dishes in each course.
             </Text>
-
-            {Object.keys(formErrors).length > 0 && (
-              <Text style={styles.menuErrorBanner}>
-                Please fix the highlighted fields below.
-              </Text>
-            )}
-
-            <View style={styles.inputWrapper}>
-              <Text style={styles.inputLabel}>Dish Name</Text>
-              <TextInput
-                style={[
-                  styles.modernInput,
-                  !!formErrors.dishName && styles.menuInputError,
-                ]}
-                placeholder="e.g. Bobotie"
-                placeholderTextColor="#94A3B8"
-                value={dishName}
-                onChangeText={setDishName}
-              />
-              {!!formErrors.dishName && (
-                <Text style={styles.menuFieldError}>{formErrors.dishName}</Text>
-              )}
-            </View>
-
-            <View style={styles.inputWrapper}>
-              <Text style={styles.inputLabel}>Description</Text>
-              <TextInput
-                style={[
-                  styles.modernInput,
-                  styles.menuMultilineInput,
-                  !!formErrors.description && styles.menuInputError,
-                ]}
-                placeholder="Describe the dish, its ingredients, preparation style..."
-                placeholderTextColor="#94A3B8"
-                value={description}
-                onChangeText={setDescription}
-                multiline
-                numberOfLines={4}
-              />
-              {!!formErrors.description && (
-                <Text style={styles.menuFieldError}>
-                  {formErrors.description}
-                </Text>
-              )}
-            </View>
-
-            <View style={styles.inputWrapper}>
-              <Text style={styles.inputLabel}>Course</Text>
-              {courseOptions.map((option) => (
-                <TouchableOpacity
-                  key={option.label}
-                  activeOpacity={0.8}
-                  style={[
-                    styles.courseOption,
-                    course === option.label && styles.selectedCourseOption,
-                  ]}
-                  onPress={() => setCourse(option.label)}
-                >
-                  <RadioButton
-                    value={option.label}
-                    status={course === option.label ? 'checked' : 'unchecked'}
-                    onPress={() => setCourse(option.label)}
-                    color="#2563EB"
-                  />
-                  <View style={styles.courseTitleContainer}>
-                    <Text style={styles.courseTitle}>{option.label}</Text>
-                    <Text style={styles.courseDescription}>
-                      {option.description}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              ))}
-              {!!formErrors.course && (
-                <Text style={styles.menuFieldError}>{formErrors.course}</Text>
-              )}
-            </View>
-
-            <View style={styles.inputWrapper}>
-              <Text style={styles.inputLabel}>Price (R)</Text>
-              <TextInput
-                style={[
-                  styles.modernInput,
-                  !!formErrors.price && styles.menuInputError,
-                ]}
-                placeholder="e.g. 120"
-                placeholderTextColor="#94A3B8"
-                value={price}
-                onChangeText={setPrice}
-                keyboardType="decimal-pad"
-              />
-              {!!formErrors.price && (
-                <Text style={styles.menuFieldError}>{formErrors.price}</Text>
-              )}
-            </View>
-
-            <TouchableOpacity
-              style={styles.primaryButton}
-              activeOpacity={0.8}
-              onPress={submitMenuItem}
-            >
-              <Text style={styles.primaryButtonText}>Save Menu Item</Text>
-            </TouchableOpacity>
           </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+        ) : (
+          <View>
+            <View style={styles.menuStatRow}>
+              <StatCard label="Total dishes" value={String(stats.totalItems)} />
+              <StatCard
+                label="Average price"
+                value={formatPrice(stats.averagePrice)}
+              />
+            </View>
+
+            <View style={styles.menuStatsPanel}>
+              <Text style={styles.menuStatsPanelTitle}>Dishes per course</Text>
+              {COURSES.map((course) => (
+                <View key={course} style={styles.menuCourseRow}>
+                  <Text style={styles.menuCourseName}>{course}</Text>
+                  <Text style={styles.menuCourseCount}>
+                    {stats.courseCounts[course]}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -1204,7 +1619,7 @@ const styles = StyleSheet.create({
   },
 
   // =====================================================================
-  // ADDED: Menu Manager styles (new names only, nothing above is changed)
+  // Menu Manager styles
   // =====================================================================
   menuBannerBackground: {
     backgroundColor: '#1E3A8A',
@@ -1266,6 +1681,43 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     marginTop: 8,
   },
+
+  menuActionButtons: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: 12,
+  },
+  editMenuButton: {
+    backgroundColor: '#2563EB',
+    paddingVertical: 9,
+    paddingHorizontal: 18,
+    borderRadius: 8,
+    marginRight: 8,
+  },
+  deleteMenuButton: {
+    backgroundColor: '#DC2626',
+    paddingVertical: 9,
+    paddingHorizontal: 18,
+    borderRadius: 8,
+  },
+  menuActionText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  cancelMenuButton: {
+    backgroundColor: '#E2E8F0',
+    paddingVertical: 14,
+    paddingHorizontal: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  cancelMenuButtonText: {
+    color: '#0F172A',
+    fontSize: 16,
+    fontWeight: '700',
+  },
   menuEmptyCard: {
     backgroundColor: '#FFFFFF',
     marginHorizontal: 18,
@@ -1293,11 +1745,174 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     color: '#647488',
   },
+  menuEmptyButton: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    marginTop: 14,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#2563EB',
+    backgroundColor: '#EFF6FF',
+  },
   menuBottomBar: {
+    flexDirection: 'row',
+    gap: 10,
     padding: 18,
     paddingBottom: 6,
     backgroundColor: '#F1F5F9',
   },
+  menuBottomCell: {
+    flex: 1,
+  },
+  menuSecondaryButton: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#2563EB',
+    paddingVertical: 14,
+    paddingHorizontal: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginBottom: 12,
+    width: '100%',
+  },
+  menuSecondaryButtonText: {
+    color: '#2563EB',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+
+  // Search and filter
+  menuFilterPanel: {
+    marginHorizontal: 18,
+    marginBottom: 12,
+  },
+  menuSearchInput: {
+    height: 46,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    fontSize: 15,
+    color: '#0F172A',
+    backgroundColor: '#FFFFFF',
+    marginBottom: 10,
+  },
+  menuChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  menuChip: {
+    paddingVertical: 7,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+  },
+  menuChipSelected: {
+    backgroundColor: '#2563EB',
+    borderColor: '#2563EB',
+  },
+  menuChipText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  menuChipTextSelected: {
+    color: '#FFFFFF',
+  },
+  menuResultsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 10,
+  },
+  menuResultsText: {
+    fontSize: 13,
+    color: '#647488',
+    fontWeight: '600',
+  },
+  menuClearLink: {
+    fontSize: 13,
+    color: '#2563EB',
+    fontWeight: '700',
+  },
+
+  // Statistics
+  menuStatsScroll: {
+    padding: 18,
+  },
+  menuStatRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginBottom: 16,
+  },
+  menuStatCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 18,
+    alignItems: 'center',
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: {
+      width: 0,
+      height: 3,
+    },
+    shadowOpacity: 0.1,
+    shadowRadius: 5,
+  },
+  menuStatValue: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: '#2563EB',
+  },
+  menuStatLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#647488',
+    marginTop: 4,
+    textTransform: 'uppercase',
+  },
+  menuStatsPanel: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 18,
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: {
+      width: 0,
+      height: 3,
+    },
+    shadowOpacity: 0.1,
+    shadowRadius: 5,
+  },
+  menuStatsPanelTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginBottom: 12,
+  },
+  menuCourseRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+  },
+  menuCourseName: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  menuCourseCount: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#2563EB',
+  },
+
   menuFormScroll: {
     paddingBottom: 20,
   },
