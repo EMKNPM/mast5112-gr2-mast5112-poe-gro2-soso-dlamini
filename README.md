@@ -6,8 +6,8 @@ A React Native (Expo, TypeScript) mobile app that lets a restaurant chef manage 
 **Student:** Somila Dlamini (ST10537696)
 **Lecturer:** Ngema Fakazi
 
-**Demo video (unlisted):** _add your YouTube link here_
-**Repository:** _add your GitHub repo link here_
+**Demo video (unlisted):** (https://youtu.be/-pXZXVL9u2g?feature=shared)
+**Repository:** (https://github.com/EMKNPM/mast5112-gr2-mast5112-poe-gro2-soso-dlamini)
 
 ## Background
 
